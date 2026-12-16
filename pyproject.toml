@@ -3,8 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "shelley"
-dynamic = ["version"]
+name = "shelley-db"
 description = "A bioinformatics tool finder and module builder for CVMFS-hosted containers on BioShell"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -67,9 +66,6 @@ Changelog = "https://github.com/Sydney-Informatics-Hub/shelley/blob/main/CHANGEL
 # Vulnerabilities flagged by Wiz (2026-Dec). Indirect dependencies so applies to uv.lock only,
 # not to end-user `uv tool install`.
 constraint-dependencies = ["msgpack>=1.2.4", "platformdirs>=4.14.0", "filelock>=4.3.3", "urllib3>=2.8.1"]
-
-[tool.uv.sources]
-container-guts = { git = "https://github.com/Sydney-Informatics-Hub/guts.git", branch = "singularity" }
 
 [tool.hatch.version]
 path = "shelley/__init__.py"
