@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """
-Build the RSEC bio.tools metadata artifact for shelley search.
+Build the RSEC bio.tools metadata artifact for the search index.
 
 Fetches *.biotools.json files from the research-software-ecosystem/content
 GitHub repository, parses them into the rsec_meta.json.gz artifact consumed
-by shelley search.
+by build_search_index.
 
 Usage:
-    shelley-build-rsec [options]
-    python -m shelley.scripts.build_rsec_meta [options]
+    shelley-db-build-rsec [options]
+    python -m shelley_db.scripts.build_rsec_meta [options]
 
 Options:
     --assess          Print field-coverage report and exit without writing
     --method          sparse-clone (default) or tarball
     --ref             Branch/tag to fetch (default: master)
-    --out             Output path (default: shelley/data/rsec_meta.json.gz)
+    --out             Output path (default: build/rsec_meta.json.gz)
     --workdir         Persistent temp directory (auto by default)
     -v/--verbose      Debug logging
 """
@@ -34,9 +34,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from shelley.utils.globals import DATA_DIR
-
 log = logging.getLogger("build-rsec-meta")
+
+DATA_DIR = Path("build")
 
 DEFAULT_OUT = DATA_DIR / "rsec_meta.json.gz"
 REPO_URL = "https://github.com/research-software-ecosystem/content"
@@ -320,7 +320,7 @@ def _print_assessment(entries: list[dict], coverage: dict[str, float]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Build RSEC bio.tools metadata artifact for shelley search."
+        description="Build RSEC bio.tools metadata artifact for the search index."
     )
     parser.add_argument(
         "--repo-url",

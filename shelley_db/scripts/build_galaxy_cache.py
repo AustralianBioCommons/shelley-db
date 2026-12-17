@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-Build the Galaxy Singularity container cache artifact for shelley find/search.
+Build the Galaxy Singularity container cache artifact for the search index.
 
 Scans the Galaxy Project Singularity mirror on CVMFS
 (/cvmfs/singularity.galaxyproject.org/all), materialising one entry per
 tool:tag container into the galaxy_singularity_cache.json.gz artifact consumed
-by shelley find and shelley search.
+by build_search_index.
 
 Usage:
-    shelley-build-galaxy [options]
-    python -m shelley.scripts.build_galaxy_cache [options]
+    shelley-db-build-galaxy [options]
+    python -m shelley_db.scripts.build_galaxy_cache [options]
 
 Options:
     --cvmfs-root      CVMFS 'all' directory to scan (default: the Galaxy mirror)
-    --out             Output path (default: shelley/data/galaxy_singularity_cache.json.gz)
+    --out             Output path (default: build/galaxy_singularity_cache.json.gz)
     -v/--verbose      Debug logging
 """
 
@@ -28,9 +28,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
 
-from shelley.utils.globals import CVMFS_GALAXY_SINGULARITY_PATH, DATA_DIR
-
 log = logging.getLogger("build-galaxy-cache")
+
+CVMFS_GALAXY_SINGULARITY_PATH = "/cvmfs/singularity.galaxyproject.org/all"
+DATA_DIR = Path("build")
 
 DEFAULT_OUT = DATA_DIR / "galaxy_singularity_cache.json.gz"
 DEFAULT_CVMFS = Path(CVMFS_GALAXY_SINGULARITY_PATH)
@@ -129,7 +130,7 @@ def write_artifact(entries: list[CacheEntry], cvmfs_root: Path, out_path: Path) 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Build Galaxy Singularity container cache artifact for shelley find/search."
+        description="Build Galaxy Singularity container cache artifact for the search index."
     )
     parser.add_argument(
         "--cvmfs-root",

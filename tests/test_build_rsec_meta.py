@@ -1,12 +1,11 @@
 """Tests for the RSEC bio.tools metadata builder."""
 
-import importlib
 import json
 from typing import Any
 
 import pytest
 
-sh_build_rsec = importlib.import_module("shelley.scripts.build_rsec_meta")
+from shelley_db.scripts import build_rsec_meta as sh_build_rsec
 
 
 @pytest.mark.parametrize(

@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """
-Build the embedded SQLite search index (``search_index.db``) for shelley.
+Build the embedded SQLite search index (``search_index.db``) for shelley-db.
 
 Joins local ``rsec_meta.json.gz`` and ``galaxy_singularity_cache.json.gz``
 without network access, populates an external-content FTS5 table, and
-optionally embeds tool descriptions when ``shelley[embeddings]`` is installed.
+optionally embeds tool descriptions when ``shelley-db[embeddings]`` is installed.
 
 Usage:
-    shelley-build-index [options]
-    python -m shelley.scripts.build_search_index [options]
+    shelley-db-build-index [options]
+    python -m shelley_db.scripts.build_search_index [options]
 """
 
 from __future__ import annotations
 
 import argparse
 import gzip
-import importlib.util
 import json
 import logging
 import os
@@ -27,18 +26,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from shelley.tags import Tag
-from shelley.utils.globals import DATA_DIR
+from shelley_db.embedding import (
+    EMBEDDING_DIM,
+    EMBEDDING_MODEL,
+    compute_embeddings,
+    embeddings_available,
+)
+from shelley_db.tags import Tag
 
 log = logging.getLogger("build-search-index")
 
+DATA_DIR = Path("build")
 DEFAULT_RSEC_META = DATA_DIR / "rsec_meta.json.gz"
 DEFAULT_GALAXY_CACHE = DATA_DIR / "galaxy_singularity_cache.json.gz"
 DEFAULT_OUT = DATA_DIR / "search_index.db"
 
 SCHEMA_VERSION = "1"
-EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
-EMBEDDING_DIM = 384
 
 _SCHEMA_SQL = """
 CREATE TABLE index_meta (
@@ -108,14 +111,6 @@ class IndexedToolRow:
     version_count: int
     citation_count: int
     latest_mtime: float
-
-
-def _embeddings_available() -> bool:
-    """Return True if optional ``numpy`` and ``fastembed`` packages are installed."""
-    return (
-        importlib.util.find_spec("numpy") is not None
-        and importlib.util.find_spec("fastembed") is not None
-    )
 
 
 def _group_cvmfs_entries(entries: list[dict[str, Any]]) -> dict[str, CvmfsToolSummary]:
@@ -222,58 +217,6 @@ def _embedding_text(row: IndexedToolRow) -> str:
     )
 
 
-def _compute_embeddings(rows: list[IndexedToolRow]) -> list[bytes]:
-    """Compute L2-normalised float16[384] embedding blobs via fastembed."""
-    import numpy as np  # noqa: PLC0415
-    from fastembed import TextEmbedding  # noqa: PLC0415
-    from rich.console import Console  # noqa: PLC0415
-    from rich.progress import (  # noqa: PLC0415
-        BarColumn,
-        MofNCompleteColumn,
-        Progress,
-        SpinnerColumn,
-        TaskProgressColumn,
-        TextColumn,
-        TimeElapsedColumn,
-        TimeRemainingColumn,
-    )
-
-    from shelley.search.embeddings import resolve_model_cache  # noqa: PLC0415
-
-    cache_dir, local_files_only = resolve_model_cache()
-    model = TextEmbedding(
-        EMBEDDING_MODEL,
-        cache_dir=str(cache_dir),
-        local_files_only=local_files_only,
-    )
-    texts = [_embedding_text(row) for row in rows]
-    order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
-    sorted_texts = [texts[i] for i in order]
-
-    blobs: list[bytes] = [b""] * len(rows)
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(),
-        MofNCompleteColumn(),
-        TaskProgressColumn(),
-        TimeElapsedColumn(),
-        TimeRemainingColumn(),
-        console=Console(stderr=True),
-    ) as progress:
-        task = progress.add_task(f"Embedding ({EMBEDDING_MODEL})", total=len(rows))
-        for orig_idx, vec in zip(
-            order, model.embed(sorted_texts, batch_size=16), strict=True
-        ):
-            arr = np.asarray(vec, dtype=np.float32)
-            norm = float(np.linalg.norm(arr))
-            if norm > 0.0:
-                arr = arr / norm
-            blobs[orig_idx] = arr.astype(np.float16).tobytes()
-            progress.advance(task)
-    return blobs
-
-
 def build_index(
     rsec_meta_path: Path,
     galaxy_cache_path: Path,
@@ -295,7 +238,7 @@ def build_index(
     embeddings: list[bytes | None]
     if generate_embeddings and rows:
         log.info("Computing %s embeddings for %d tools ...", EMBEDDING_MODEL, len(rows))
-        embeddings = list(_compute_embeddings(rows))
+        embeddings = list(compute_embeddings([_embedding_text(r) for r in rows]))
         embedding_model = EMBEDDING_MODEL
         embedding_dim = str(EMBEDDING_DIM)
     else:
@@ -401,7 +344,7 @@ def main() -> None:
         "--embeddings",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Generate float16 embeddings (default: enabled if shelley[embeddings] is installed)",
+        help="Generate float16 embeddings (default: enabled if shelley-db[embeddings] is installed)",
     )
     parser.add_argument(
         "--require-embeddings",
@@ -418,7 +361,7 @@ def main() -> None:
         datefmt="%H:%M:%S",
     )
 
-    has_embeddings = _embeddings_available()
+    has_embeddings = embeddings_available()
     if args.require_embeddings:
         if args.embeddings is False:
             log.error("--require-embeddings cannot be combined with --no-embeddings")
@@ -440,7 +383,7 @@ def main() -> None:
         use_embeddings = has_embeddings
         if not use_embeddings:
             log.warning(
-                "shelley[embeddings] not installed; building index with embedding = NULL"
+                "shelley-db[embeddings] not installed; building index with embedding = NULL"
             )
 
     try:
