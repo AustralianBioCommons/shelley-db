@@ -296,3 +296,51 @@ BioContainers or Galaxy prefixes, so store those as our own namespaced keys.
 Further reading: the SSSOM guide to mapping justifications
 (https://mapping-commons.github.io/sssom/dev/mapping-justifications/) and an interactive
 introduction to record linkage (https://www.robinlinacre.com/intro_to_probabilistic_linkage/).
+
+## Duplicated tool folders
+
+RSEc has `data/` folders whose names differ only in case or in `-` versus `_`. The
+RSEc-Atlas rule dropped 22 of them because they hold only a bare `biocontainers.yaml`
+(`SSAHA2` also holds `ssaha2bioschemas.jsonld`). Since content `2c9eed5` they are
+separate tools, `tool_id` = the folder name, and are not merged with their twin:
+nothing in RSEc states the link.
+
+| Dropped folder, now a tool | Variant |
+|---|---|
+| `Aliscore` | `aliscore` |
+| `BLAST` | `blast` |
+| `CCMetagen` | `ccmetagen` |
+| `CellProfiler` | `cellprofiler` |
+| `DIA-Umpire` | `dia-umpire`, `dia_umpire` |
+| `EMBOSS` | `emboss` |
+| `HTSlib` | `htslib` |
+| `MEGAHIT` | `megahit` |
+| `MSAmanda` | `msamanda` |
+| `RAREMETAL` | `raremetal` |
+| `RProteomics` | `rproteomics` |
+| `SAINT` | `saint` |
+| `SAM` | `sam` |
+| `SSAHA2` | `ssaha2` |
+| `Spades` | `spades` |
+| `Stacks` | `stacks` |
+| `Strelka` | `strelka` |
+| `TPMCalculator` | `tpmcalculator` |
+| `Telescoper` | `telescoper` |
+| `metaMix` | `metamix` |
+| `progressiveCactus` | `progressivecactus` |
+| `relion-bin_plusmpi` | `relion-bin-plusmpi` |
+
+Dropping the separators instead of folding them would add near-twins that may not be
+the same tool: `diann`/`dia-nn`, `testci`/`test-ci`, `MSAmanda`/`ms_amanda`. Twins are
+not only dropped folders: the query below finds 61 sets (63 pairs) at `2c9eed5`, most of
+them two bio.tools folders (`autodock-vina`/`autodock_vina`, `fastq-screen`/`fastq_screen`).
+It groups rather than self-joins, which on 48,000 rows would compare every pair.
+
+```sql
+SELECT replace(lower(tool_id), '-', '_') AS folded,
+       group_concat(tool_id, ' ') AS twins
+FROM (SELECT tool_id FROM tool ORDER BY tool_id)
+GROUP BY folded
+HAVING count(*) > 1
+ORDER BY folded;
+```

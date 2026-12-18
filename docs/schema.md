@@ -25,7 +25,7 @@ taken on 2026-12-17, RSEc content at commit `2c9eed5`.
 
 | `name` | What is read | Unit, count | Licence |
 |---|---|---|---|
-| `rsec-content` | github.com/research-software-ecosystem/content, branch `master`, at one commit (`2c9eed5` when sampled) | merged tools, 48,515 | CC BY 4.0 |
+| `rsec-content` | github.com/research-software-ecosystem/content, branch `master`, at one commit (`2c9eed5` when sampled) | merged tools, 48,549 | CC BY 4.0 |
 | `rsec-atlas` | `backend/merge_data_files.py` of RSEc-Atlas at commit `0de4c108…`, vendored | 1 file | MIT |
 | `galaxy-containers` | directory listing of `/cvmfs/singularity.galaxyproject.org/all` (names, size, mtime; never file contents) | entries, 129,665 | not found yet (TODO, section 14) |
 | `galaxy-refdata` | every file in `/cvmfs/data.galaxyproject.org/{managed,byhand}/location/`, plus each folder's `tool_data_table_conf.xml` for column names | data rows, 20,714 | not found yet (TODO, section 14) |
@@ -49,9 +49,22 @@ What the samples showed:
   that would put two records of one single-record source in a group, and keeps Galaxy
   "main requirement" links loose (`seurat` stays apart from `r-seurat`). A merged
   record's id is the `data/` folder name (`bwa`), else `<source>/<id>` of its preferred
-  record (`bioconda/10x_bamtofastq`). Run on today's tree it gives 48,570 groups, of
-  which 48,515 become tools: the script drops 55 folders that hold only a bare
-  `biocontainers.yaml` (for example `BLAST`, `Aliscore`). BioImage (biii) and
+  record (`bioconda/10x_bamtofastq`). Run on `2c9eed5` it gives 48,552 groups, of
+  which 48,497 become tools: the script drops 55 folders holding none of the files
+  it reads. 46 hold only a bare `biocontainers.yaml` (for example `BLAST`, `Aliscore`;
+  the script reads only `<folder>.biocontainers.yaml`), 6 an untyped `<id>.json`
+  (`bioplex_2.0`, `p.r.e.s.s`), `imagej2` a Galaxy JSON-LD and `.ttl`, and two
+  HTML-escaped folders (`color-normalization-of-h&amp;e-stains`) one extension-less
+  BioImage JSON-LD file each. We keep the 46 and the 6 as tools (section 3), giving
+  48,549. 130 other `.json` files sit in `data/` folders: 129 are bio.tools records
+  in an untyped `<folder>.json` (122 beside a named `<folder>.biotools.json`, often an
+  older copy; 7 alone, the 6 above and `phylogeny.lirmm.fr`), and
+  `nanosv/biocontainers.json` is a bare BioContainers record in JSON, same shape.
+  871 folders hold a bare `biocontainers.yaml` (802 beside a named one); its shape is
+  `softwares: {<name>: {software, labels: {about.summary, about.home, about.license,
+  …}, versions}}`, not the named file's flat `name`, `description`, `home_url`,
+  `license`. Debian records give EDAM labels without URIs in `topics` and
+  `edam_scopes[].function` (71 of 1,873 Debian files). BioImage (biii) and
   WorkflowHub imports are not merge inputs.
 - **Galaxy containers.** 129,665 entries, 13,960 names. 125,406 tags contain `--`; two
   contain it twice (`samtools:1.2--0--1`, `lofreq:broken---2.5.1--py38h1bd3507_2`).
@@ -93,7 +106,7 @@ list to maintain. Files that no XML table names load with no column names.
 
 ## 3. Decisions
 
-- **A tool row is one merged RSEc record.** All 48,515 of them, with or without a
+- **A tool row is one merged RSEc record.** All 48,549 of them, with or without a
   description, container or module. The grouping is RSEc's own (RSEc-Atlas's merge of
   bio.tools, Bioconda, Bioconductor, Galaxy and Debian records), not a link to another
   source. Container names and EESSI software do *not* become tool rows. They stay in
@@ -120,6 +133,18 @@ list to maintain. Files that no XML table names load with no column names.
   a diff. The tool-naming rule (folder name, else `<source>/<id>`) is ten lines of
   `main()` that phase 3 copies with a comment; the `rsec-atlas` source row pins it.
   The script needs PyYAML.
+- **Keep what the Atlas rule drops, when we can read it.** A `data/` folder the rule
+  drops still becomes a tool, `tool_id` = the folder name, if it holds a file that is
+  an `rsec_record` row (today: the 46 with only a bare `biocontainers.yaml` and the 6
+  with only an untyped bio.tools `.json`). Folder names never contain `/`, so they
+  cannot collide with a `<source>/<id>` id. Folders holding no such file (JSON-LD) are
+  reported, not loaded: 3 at `2c9eed5`. Every bare `biocontainers.yaml` or
+  `biocontainers.json` is an `rsec_record` row of its folder's tool, and so is every
+  other `.json` in a folder (not `*.oeb.metrics.json`) that is an object with a
+  `biotoolsID` (type `biotools`, after the named file). Folders whose names differ only
+  in case or `-`/`_` (`BLAST`, `blast`) stay separate tools (`docs/linking-notes.md`, "Twin folders"). Alternative: merge such
+  twins into one tool; it lost because it is a link RSEc does not state, and a wrong
+  merge hides a tool.
 - **Package metadata in three tables, Frictionless names.** `meta` keys, `contributor`
   and `source` columns use Frictionless Data Package v2 property names where one
   exists (section 9). There is no sidecar file. Contributors are a tiny table, not
@@ -417,12 +442,12 @@ Rows today: `Frederick Jaya | frederick.jaya@sydney.edu.au | creator` and
 |---|---|
 | `tool_rowid` | Stable integer key for FTS (`tool_fts.rowid`). Not stable across builds. |
 | `tool_id` | The merged record's id from the RSEc-Atlas rule: `bwa`, `bioconda/10x_bamtofastq`. Stable across builds while RSEc keeps the folder. |
-| `name` | Display name from the first record that has one, in this order: bio.tools, Bioconductor, Bioconda, Galaxy, BioContainers, Debian. Falls back to `tool_id`. |
-| `description` | Same order: bio.tools `description`, Bioconductor `Title`, Bioconda `about.summary`, Galaxy `Description`, BioContainers `description`, Debian `description`. |
+| `name` | Display name from the first record that has one, in this order: bio.tools (`<folder>.biotools.json`, then an untyped bio.tools `.json`), Bioconductor, Bioconda, Galaxy, BioContainers (`<folder>.biocontainers.yaml`, then the bare `biocontainers.yaml`, then the bare `biocontainers.json`), Debian. Falls back to `tool_id`. |
+| `description` | Same order: bio.tools `description`, Bioconductor `Title`, Bioconda `about.summary`, Galaxy `Description`, BioContainers `description` (bare file: `labels.about.summary`), Debian `description`. From a bare file, only the `softwares` entry named like the folder (exactly, else the one case-insensitive match), else the only entry, is read; with several entries and no match (`HTSlib`: `htslib-test`, `tabix`) none is. |
 | `homepage` | Same order. |
 | `licence` | Same order, as written in the record (bio.tools gives none for about half). |
-| `biotools_id` | bio.tools id when the tool has a bio.tools record. |
-| `citation_count` | Sum of `publication[].metadata.citationCount` in the bio.tools record; NULL without one. Left out of the text export because it changes weekly. |
+| `biotools_id` | bio.tools id when the tool has a bio.tools record (the named file's when it has two). |
+| `citation_count` | Sum of `publication[].metadata.citationCount` in the bio.tools record (the named file when there are two), each publication once; NULL without a bio.tools record. Entries sharing a DOI (case-insensitive, trimmed), PMID or PMCID are one publication, counted with their largest count; entries with no identifier count as they are. Left out of the text export because it changes weekly. **Caveat:** these are bio.tools' counts, sourced from Europe PMC, which the bio.tools maintainer considers very inaccurate. Use them for rough ranking only. |
 
 ### rsec_record
 
@@ -433,7 +458,7 @@ attribution: `source.path || '/blob/' || source.version || '/' || path` is the f
 |---|---|
 | `path` | Path in the content repo, e.g. `data/bwa/bioconda_bwa.yaml`, `imports/galaxy/10x_bamtofastq.galaxy.json`. |
 | `tool_id` | The tool it was merged into. |
-| `record_type` | `biotools`, `bioconda`, `biocontainers`, `bioconductor`, `galaxy` or `debian`. |
+| `record_type` | `biotools`, `bioconda`, `biocontainers`, `bioconductor`, `galaxy` or `debian`. `biocontainers` covers `<folder>.biocontainers.yaml` and the bare `biocontainers.yaml` and `biocontainers.json`; `biotools` covers `<folder>.biotools.json` and untyped bio.tools `.json` files (`bioplex_2.0.json`). `record_id` is the folder for all four. |
 | `record_id` | Id within that type: bio.tools id, Bioconda package, Galaxy `Suite_ID`, … |
 
 ### tool_edam
@@ -442,8 +467,8 @@ attribution: `source.path || '/blob/' || source.version || '/' || path` is the f
 |---|---|
 | `tool_id` | The tool. |
 | `kind` | `operation` or `topic`. |
-| `term` | EDAM label, e.g. `Sequence alignment`. Duplicates across records are kept once. |
-| `uri` | EDAM URI when a record gives one (bio.tools does; Galaxy gives labels only). |
+| `term` | EDAM label, e.g. `Sequence alignment`. From bio.tools (`function[].operation[]`, `topic[]`; both files when a folder has two), Galaxy (`EDAM_operations`, `EDAM_topics`) and Debian (`edam_scopes[].function` as operations, `topics`). Duplicates across a tool's records are kept once, the bio.tools one first, so its URI is kept. Debian labels are not checked against EDAM and include typos (`Sequence trimmimg`). |
+| `uri` | EDAM URI when a record gives one (bio.tools does; Galaxy and Debian give labels only). |
 
 ### tool_embedding
 
@@ -555,15 +580,16 @@ Every tab-separated field of every row, so nothing is lost.
 
 ## 7. Row counts and size
 
-From a full-scale fill in scratch: real container, EESSI and reference-data rows; real
-tool ids and member files from the vendored merge; synthetic tool text sized from 403
-sampled bio.tools records; random vectors.
+RSEc rows are from a real read of content `2c9eed5`. The rest is from a full-scale
+fill in scratch: real container, EESSI and reference-data rows; real tool ids and member
+files from the vendored merge; synthetic tool text sized from 403 sampled bio.tools
+records; random vectors.
 
 | Table | Rows |
 |---|---|
-| `tool`, `tool_embedding` | 48,515 |
-| `rsec_record` | 62,094 |
-| `tool_edam` | about 190,000 (5.4 terms per bio.tools record) |
+| `tool`, `tool_embedding` | 48,549 |
+| `rsec_record` | 63,095 (872 bare BioContainers files, one of them `.json`; 129 untyped bio.tools `.json`) |
+| `tool_edam` | 195,517 (95 from Debian only) |
 | `container` | 129,665 |
 | `eessi_module` / `eessi_arch` / `eessi_arch_map` / `eessi_extension` | 3,453 / 54,629 / 54 / 18,160 |
 | `refdata_file` / `refdata_table` / `refdata_row` / `refdata_field` | 129 / 103 / 20,714 / 107,982 |
@@ -692,7 +718,7 @@ SELECT name, title, path, version, hash, bytes, read_at, record_count, record_un
 FROM source ORDER BY name;
 ```
 
-One row per source, e.g. `rsec-content | … | https://github.com/research-software-ecosystem/content | 2c9eed5… | sha256:… | … | 48515 | merged tools`.
+One row per source, e.g. `rsec-content | … | https://github.com/research-software-ecosystem/content | 2c9eed5… | sha256:… | … | 48549 | merged tools`.
 
 Attribution for a tool's text (CC BY 4.0):
 
@@ -824,7 +850,9 @@ Against `shelley/search/sqlite_source.py` and `embeddings.py`:
   `edam_inputs`/`edam_outputs` are dropped.
 - `version_count` becomes a count of container entries found by name (and/or EESSI modules);
   `latest_mtime` becomes `max(container.modified_at)`. Both are queries, not columns.
-- `citation_count` stays, NULL without bio.tools (treat as 0).
+- `citation_count` stays, NULL without bio.tools (treat as 0). Now each publication is
+  counted once, and the counts are rough (section 6): rank by them, don't show them as
+  exact.
 - Embeddings move to `tool_embedding.vector`, read in `tool_rowid` order with a join.
   Model, dimension and dtype are unchanged.
 - `SELECT_TOOLS_BY_ROWID_SQL` keeps working with `tool_rowid`. `suggest()` reads

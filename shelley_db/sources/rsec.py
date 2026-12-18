@@ -19,14 +19,37 @@ name for bio.tools and BioContainers, the file-name id for Bioconda, Bioconducto
 Debian, and the lower-cased ``Suite_ID`` for Galaxy. ``tool.biotools_id`` is the
 record's own ``biotoolsID`` (case kept, e.g. ``13Check_RNA`` in folder ``13check_rna``).
 
-Groups that the Atlas rule drops (today 55 ``data/`` folders holding none of the files
-it reads, e.g. a bare ``biocontainers.yaml``) are listed in ``dropped_folders``. The
-run stops if a dropped group holds a file that would be an ``rsec_record`` row.
+Beyond the Atlas, every ``data/`` folder's bare ``biocontainers.yaml`` and
+``biocontainers.json`` (no folder-name prefix; the Atlas reads only
+``<folder>.biocontainers.yaml``) are ``biocontainers`` records of the folder's tool,
+after the named file (then ``.yaml`` before ``.json``) for the tool's columns. Its shape
+differs: ``softwares: {<name>: {software, labels: {about.summary, about.home,
+about.license, ...}, versions}}``; see ``_bare_software`` for which entry is read.
+
+Also beyond the Atlas, any other ``.json`` in a ``data/`` folder (not
+``*.oeb.metrics.json``) that parses to an object with a ``biotoolsID`` is a
+``biotools`` record of the folder's tool (``bioplex_2.0/bioplex_2.0.json``), after the
+named ``<folder>.biotools.json`` for the tool's columns, ``biotools_id`` and
+``citation_count``; its EDAM terms are added. An unparsable one is skipped with a
+warning.
+
+A ``data/`` folder the Atlas rule drops (it holds none of the files the rule reads,
+e.g. only a bare ``biocontainers.yaml`` or an untyped bio.tools ``.json``) is still a
+tool, named after the folder, when it holds a file that becomes an ``rsec_record``
+row. Folders holding none (Galaxy JSON-LD, extension-less BioImage files) are listed
+in ``dropped_folders``. The run stops if a group without a folder would be dropped
+while holding such a file.
+
+``tool.citation_count`` sums bio.tools' ``publication[].metadata.citationCount``,
+counting each publication once (entries sharing a DOI, PMID or PMCID are one). EDAM
+rows come from bio.tools (with URIs), Galaxy and Debian (``topics`` and
+``edam_scopes[].function``; labels only).
 """
 
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import os
 import shutil
@@ -55,7 +78,7 @@ _ATLAS_FILE = Path(__file__).parent.parent / "_vendor" / "rsec_atlas_merge.py"
 # imports/ folders that scan_imports() lists; it fails if one is missing.
 _IMPORT_FOLDERS = ("bioconductor", "bioconda", "galaxy", "debian-med")
 
-# Order in which records give a tool its name, description, homepage and licence.
+# The ``rsec_record.record_type`` values.
 RECORD_TYPES = (
     "biotools",
     "bioconductor",
@@ -65,37 +88,71 @@ RECORD_TYPES = (
     "debian",
 )
 
+# BioContainers files not named after their folder, read as ``biocontainers`` records,
+# in this order after the named one. The Atlas reads only
+# ``<folder>.biocontainers.yaml``. A bare file has another shape:
+# ``softwares: {<name>: {software, labels: {about.summary, ...}, versions}}``.
+BARE_BIOCONTAINERS = ("biocontainers.yaml", "biocontainers.json")
+_BARE = "biocontainers-bare"  # its shape, for the column lookups below
+
+# A bio.tools record in an untyped ``.json`` file of a ``data/`` folder
+# (``bioplex_2.0/bioplex_2.0.json``), read as a ``biotools`` record after the named
+# ``<folder>.biotools.json``. Any ``.json`` there that the merge does not read, other
+# than ``*.oeb.metrics.json``, that parses to an object with a text ``biotoolsID``.
+_UNTYPED_BIOTOOLS = "biotools-untyped"
+_BIOTOOLS = ("biotools", _UNTYPED_BIOTOOLS)
+
+# Order in which records give a tool its name, description, homepage and licence.
+_COLUMN_ORDER = (
+    "biotools",
+    _UNTYPED_BIOTOOLS,
+    "bioconductor",
+    "bioconda",
+    "galaxy",
+    "biocontainers",
+    _BARE,
+    "debian",
+)
+
 # Where each column's value sits in each record type (keys walked in order).
 Keys = tuple[str | int, ...]
 _NAME: dict[str, Keys] = {
     "biotools": ("name",),
+    _UNTYPED_BIOTOOLS: ("name",),
     "bioconductor": ("Package",),
     "bioconda": ("package", "name"),
     "galaxy": ("Suite_ID",),
     "biocontainers": ("name",),
+    _BARE: ("software",),
     "debian": ("package",),
 }
 _DESCRIPTION: dict[str, Keys] = {
     "biotools": ("description",),
+    _UNTYPED_BIOTOOLS: ("description",),
     "bioconductor": ("Title",),
     "bioconda": ("about", "summary"),
     "galaxy": ("Description",),
     "biocontainers": ("description",),
+    _BARE: ("labels", "about.summary"),
     "debian": ("descr", 0, "description"),
 }
 _HOMEPAGE: dict[str, Keys] = {
     "biotools": ("homepage",),
+    _UNTYPED_BIOTOOLS: ("homepage",),
     "bioconductor": ("URL",),
     "bioconda": ("about", "home"),
     "galaxy": ("Homepage",),
     "biocontainers": ("home_url",),
+    _BARE: ("labels", "about.home"),
     "debian": ("homepage",),
 }
 _LICENCE: dict[str, Keys] = {
     "biotools": ("license",),
+    _UNTYPED_BIOTOOLS: ("license",),
     "bioconductor": ("License",),
     "bioconda": ("about", "license"),
     "biocontainers": ("license",),
+    _BARE: ("labels", "about.license"),
     "debian": ("license",),
 }
 
@@ -140,7 +197,8 @@ class RsecSnapshot:
     ``info`` is the ``rsec-content`` source row, ``atlas_info`` the ``rsec-atlas`` row.
     Lists are sorted (tools by ``tool_id``, records by ``path``, EDAM rows by
     ``tool_id``, ``kind``, ``term``). ``dropped_folders`` is not a table: it names the
-    ``data/`` folders the Atlas rule makes no tool of, for the build report.
+    ``data/`` folders that are no tool (the Atlas rule drops them and they hold no
+    file that is an ``rsec_record`` row), for the build report.
     """
 
     info: base.SourceInfo
@@ -323,18 +381,70 @@ def _first(members: list[tuple[str, Any, str]], fields: dict[str, Keys]) -> str 
     return None
 
 
+def _bare_software(data: dict[str, Any], folder: str, where: str) -> dict[str, Any]:
+    """The ``softwares`` entry of a bare ``biocontainers.yaml`` that describes ``folder``.
+
+    The entry named like the folder (exactly, else the only case-insensitive match),
+    else the only entry; ``{}`` when several entries leave it unclear (``HTSlib``
+    holds ``htslib-test`` and ``tabix``), so no column is taken from a wrong one.
+    """
+    softwares = data.get("softwares")
+    if not isinstance(softwares, dict) or not all(
+        isinstance(s, dict) for s in softwares.values()
+    ):
+        raise base.SourceError(f"rsec: {where}: softwares is not an object of objects")
+    entries: dict[str, dict[str, Any]] = {str(k): v for k, v in softwares.items()}
+    same_case = [k for k in entries if k.lower() == folder.lower()]
+    if folder in entries:
+        return entries[folder]
+    if len(same_case) == 1:
+        return entries[same_case[0]]
+    if len(entries) == 1:
+        return next(iter(entries.values()))
+    return {}
+
+
+def _publication_ids(pub: Any) -> set[tuple[str, str]]:
+    """The DOI (lower-cased), PMID and PMCID (upper-cased) of a bio.tools publication."""
+    ids = set()
+    for field in ("doi", "pmid", "pmcid"):
+        value = _walk(pub, (field,))
+        if isinstance(value, int | str) and not isinstance(value, bool):
+            value = str(value).strip()
+            if value:
+                ids.add((field, value.lower() if field == "doi" else value.upper()))
+    return ids
+
+
 def _citations(data: dict[str, Any], where: str) -> int:
+    """Sum ``citationCount`` over the record's publications, each publication once.
+
+    Entries sharing a DOI, PMID or PMCID are one publication (transitively), counted
+    with the largest count among them. Entries with no identifier count as they are.
+    """
     total = 0
+    publications: list[tuple[set[tuple[str, str]], int]] = []
     for pub in _list(data.get("publication"), where, "publication"):
         count = _walk(pub, ("metadata", "citationCount"))
         if count is None:
-            continue
-        if not isinstance(count, int) or isinstance(count, bool):
+            count = 0
+        elif not isinstance(count, int) or isinstance(count, bool):
             raise base.SourceError(
                 f"rsec: {where}: citationCount {count!r} is not an integer"
             )
-        total += count
-    return total
+        ids = _publication_ids(pub)
+        if not ids:
+            total += count
+            continue
+        apart = []
+        for other_ids, other_count in publications:
+            if other_ids & ids:
+                ids |= other_ids
+                count = max(count, other_count)
+            else:
+                apart.append((other_ids, other_count))
+        publications = [*apart, (ids, count)]
+    return total + sum(count for _, count in publications)
 
 
 def _list(value: Any, where: str, field: str) -> list[Any]:
@@ -348,7 +458,11 @@ def _list(value: Any, where: str, field: str) -> list[Any]:
 
 
 def _edam(tool_id: str, members: list[tuple[str, Any, str]]) -> list[ToolEdam]:
-    """EDAM terms of bio.tools (term and URI) and Galaxy (labels), first one kept."""
+    """EDAM terms of bio.tools (term and URI), Galaxy and Debian (labels only).
+
+    A term repeated within the tool is kept once, from the first record in
+    ``_COLUMN_ORDER`` (so a bio.tools URI wins over a label-only repeat).
+    """
     rows: dict[tuple[str, str], ToolEdam] = {}
 
     def add(kind: str, term: Any, uri: Any, where: str) -> None:
@@ -370,7 +484,7 @@ def _edam(tool_id: str, members: list[tuple[str, Any, str]]) -> list[ToolEdam]:
         return item.get("term"), item.get("uri")
 
     for record_type, data, path in members:
-        if record_type == "biotools":
+        if record_type in _BIOTOOLS:
             for fn in _list(data.get("function"), path, "function"):
                 if not isinstance(fn, dict):
                     raise base.SourceError(
@@ -385,12 +499,25 @@ def _edam(tool_id: str, members: list[tuple[str, Any, str]]) -> list[ToolEdam]:
                 add("operation", term, None, path)
             for term in _list(data.get("EDAM_topics"), path, "EDAM_topics"):
                 add("topic", term, None, path)
+        elif record_type == "debian":
+            for term in _list(data.get("topics"), path, "topics"):
+                add("topic", term, None, path)
+            for scope in _list(data.get("edam_scopes"), path, "edam_scopes"):
+                if not isinstance(scope, dict):
+                    raise base.SourceError(
+                        f"rsec: {path}: edam_scopes entry is not an object"
+                    )
+                function = scope.get("function")  # a list of labels, twice a label
+                if isinstance(function, str):
+                    function = [function]
+                for term in _list(function, path, "edam_scopes.function"):
+                    add("operation", term, None, path)
     return list(rows.values())
 
 
 def _tool(tool_id: str, members: list[tuple[str, Any, str]]) -> Tool:
     biotools = [
-        (data, path) for record_type, data, path in members if record_type == "biotools"
+        (data, path) for record_type, data, path in members if record_type in _BIOTOOLS
     ]
     biotools_id = citation_count = None
     if biotools:
@@ -430,58 +557,104 @@ def _build(
             )
         return data
 
-    def files_of(group: _Group) -> list[tuple[str, str, str, Any]]:
-        """(path, record_type, record_id, data) of every rsec_record file of a group."""
+    def untyped_biotools(folder: Path, held: set[str]) -> list[tuple[str, Any]]:
+        """(path, data) of the untyped bio.tools ``.json`` files of a folder."""
+        out = []
+        for path in sorted(folder.iterdir()):
+            name = path.name
+            if not name.endswith(".json") or name in held:
+                continue
+            if name in BARE_BIOCONTAINERS:
+                continue
+            if name.endswith(".oeb.metrics.json") or not path.is_file():
+                continue
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                log.warning("RSEc: skipping unreadable %s: %s", rel(str(path)), exc)
+                continue
+            if isinstance(data, dict) and isinstance(data.get("biotoolsID"), str):
+                out.append((str(path), data))
+        return out
+
+    def files_of(group: _Group) -> list[tuple[str, str, str, Any, str]]:
+        """(path, record_type, record_id, data, shape) of a group's rsec_record files.
+
+        ``shape`` names the layout for the column lookups (``_COLUMN_ORDER``).
+        """
         out = []
         if group.folder is not None:
+            held = set()
             for record in folders[group.folder]:
                 path = record_files[(group.folder, record)]
-                out.append((path, record[0], record[1], None))
-            biocontainers = (
-                content / "data" / group.folder / f"{group.folder}.biocontainers.yaml"
-            )
-            if biocontainers.is_file():
-                out.append((str(biocontainers), "biocontainers", group.folder, None))
+                held.add(Path(path).name)
+                out.append((path, record[0], record[1], None, record[0]))
+            folder = content / "data" / group.folder
+            for path, data in untyped_biotools(folder, held):
+                out.append((path, "biotools", group.folder, data, _UNTYPED_BIOTOOLS))
+            # The named file, which the Atlas reads, and the bare ones, which it does
+            # not; _COLUMN_ORDER puts the named one first for the tool's columns.
+            for name, shape in (
+                (f"{group.folder}.biocontainers.yaml", "biocontainers"),
+                *((bare, _BARE) for bare in BARE_BIOCONTAINERS),
+            ):
+                if (folder / name).is_file():
+                    out.append(
+                        (str(folder / name), "biocontainers", group.folder, None, shape)
+                    )
         for record in group.records:
             path, data = orphans[record]
-            out.append((path, record[0], record[1], data))
+            out.append((path, record[0], record[1], data, record[0]))
         return out
 
     tools: list[Tool] = []
     records: list[RsecRecord] = []
     edam: list[ToolEdam] = []
     dropped: list[str] = []
+    untyped = 0  # untyped bio.tools records, which the merge does not read
     for group in groups:
         files = files_of(group)
-        if group.tool_id is None:
-            if files:
-                raise base.SourceError(
-                    f"rsec: the RSEc-Atlas rule makes no tool of a group that holds "
-                    f"{rel(files[0][0])}; refusing to drop it"
-                )
-            if group.folder is not None:
+        tool_id = group.tool_id
+        if tool_id is None:
+            if group.folder is None:
+                if files:
+                    raise base.SourceError(
+                        f"rsec: the RSEc-Atlas rule makes no tool of a group with "
+                        f"no data/ folder that holds {rel(files[0][0])}; refusing "
+                        "to drop it"
+                    )
+                continue
+            if not files:
                 dropped.append(group.folder)
-            continue
+                continue
+            # A folder the Atlas rule drops but that holds a record we read (only a
+            # bare biocontainers.yaml/.json or an untyped bio.tools .json) is a tool
+            # named after the folder.
+            tool_id = group.folder
         members = []
-        for path, record_type, record_id, data in files:
+        for path, record_type, record_id, data, shape in files:
             if record_type not in RECORD_TYPES:
                 raise base.SourceError(
                     f"rsec: unknown record type {record_type!r} for {rel(path)}"
                 )
-            members.append(
-                (record_type, load(path) if data is None else data, rel(path))
-            )
-            records.append(RsecRecord(rel(path), group.tool_id, record_type, record_id))
-        members.sort(key=lambda m: (RECORD_TYPES.index(m[0]), m[2]))
-        tools.append(_tool(group.tool_id, members))
-        edam.extend(_edam(group.tool_id, members))
+            if data is None:
+                data = load(path)
+            if shape == _BARE:
+                data = _bare_software(data, record_id, rel(path))
+            if shape == _UNTYPED_BIOTOOLS:
+                untyped += 1
+            members.append((shape, data, rel(path)))
+            records.append(RsecRecord(rel(path), tool_id, record_type, record_id))
+        members.sort(key=_member_order)
+        tools.append(_tool(tool_id, members))
+        edam.extend(_edam(tool_id, members))
 
     _unique([t.tool_id for t in tools], "tool_id")
     _unique([r.path for r in records], "rsec_record path")
     held = {
         (folder, record) for folder, records_ in folders.items() for record in records_
     }
-    if len(held) + len(orphans) != sum(
+    if len(held) + len(orphans) + untyped != sum(
         r.record_type != "biocontainers" for r in records
     ):
         raise base.SourceError(
@@ -493,6 +666,14 @@ def _build(
     records.sort(key=lambda r: r.path)
     edam.sort(key=lambda e: (e.tool_id, e.kind, e.term))
     return tools, records, edam, sorted(dropped)
+
+
+def _member_order(member: tuple[str, Any, str]) -> tuple[int, int, str]:
+    """Sort key giving the order in which a tool's records fill its columns."""
+    shape, _data, path = member
+    name = Path(path).name
+    bare = BARE_BIOCONTAINERS.index(name) if shape == _BARE else 0
+    return _COLUMN_ORDER.index(shape), bare, path
 
 
 def _unique(values: list[str], what: str) -> None:
@@ -568,7 +749,7 @@ def _read_checkout(content: Path) -> RsecSnapshot:
     atlas_info = _atlas_info()
     tools, records, edam, dropped = _build(content)
     log.info(
-        "RSEc: %d tools, %d records, %d EDAM rows, %d folders dropped by the Atlas rule",
+        "RSEc: %d tools, %d records, %d EDAM rows, %d folders dropped (no record file)",
         len(tools), len(records), len(edam), len(dropped),
     )  # fmt: skip
     return RsecSnapshot(
