@@ -1,11 +1,11 @@
 # shelley-db schema
 
-Status: design for review, schema version 1. No loader exists yet.
+Status: design for review, schema version 1. The loader is `shelley_db/build.py`; embeddings (phase 5) are not built yet.
 
 ## 1. Purpose
 
 A weekly GitHub Actions build writes one SQLite file, `shelley.db`. It is published as
-a release asset with a SHA-256 checksum. Package metadata (licence, contributors,
+a release asset with a SHA-256 checksum. The file is written with mode 0644. Package metadata (licence, contributors,
 sources) is stored inside the file. It answers four
 questions about bioinformatics tools:
 
@@ -27,9 +27,9 @@ taken on 2026-12-17, RSEc content at commit `2c9eed5`.
 |---|---|---|---|
 | `rsec-content` | github.com/research-software-ecosystem/content, branch `master`, at one commit (`2c9eed5` when sampled) | merged tools, 48,549 | CC BY 4.0 |
 | `rsec-atlas` | `backend/merge_data_files.py` of RSEc-Atlas at commit `0de4c108…`, vendored | 1 file | MIT |
-| `galaxy-containers` | directory listing of `/cvmfs/singularity.galaxyproject.org/all` (names, size, mtime; never file contents) | entries, 129,665 | not found yet (TODO, section 14) |
-| `galaxy-refdata` | every file in `/cvmfs/data.galaxyproject.org/{managed,byhand}/location/`, plus each folder's `tool_data_table_conf.xml` for column names | data rows, 20,714 | not found yet (TODO, section 14) |
-| `eessi` | https://www.eessi.io/api_data/data/eessi_api_metadata_software.json | module versions, 3,453 | not found yet (TODO, section 14) |
+| `galaxy-containers` | directory listing of `/cvmfs/singularity.galaxyproject.org/all` (names, size, mtime; never file contents) | entries, 129,665 | none stated (section 14) |
+| `galaxy-refdata` | every file in `/cvmfs/data.galaxyproject.org/{managed,byhand}/location/`, plus each folder's `tool_data_table_conf.xml` for column names | data rows, 20,714 | none stated (section 14) |
+| `eessi` | https://www.eessi.io/api_data/data/eessi_api_metadata_software.json | module versions, 3,453 | none stated (section 14) |
 
 What the samples showed:
 
@@ -183,7 +183,8 @@ between them in version 1.
 ## 5. DDL
 
 This is exactly the script that was run to test the examples in section 8
-(SQLite 3.45.1, Python `sqlite3`).
+(SQLite 3.45.1, Python `sqlite3`). The loader ships it as `shelley_db/schema.sql`, and a
+test checks that the file and the block below are identical.
 
 ```sql
 -- shelley-db catalogue schema, version 1
@@ -389,6 +390,10 @@ name; **ours** marks a field Frictionless has no property for.
 | `key` | Name of the fact. |
 | `value` | Its value as text. |
 
+A key with no value is left out, not stored as NULL (`value` is NOT NULL): `build_run_url`
+outside GitHub Actions, `generator_commit` when neither `GITHUB_SHA` nor git gives one,
+and the `embedding_*` keys until the embedding step runs (phase 5).
+
 | Key | Kind | Value |
 |---|---|---|
 | `name` | F | `shelley-db` |
@@ -429,7 +434,7 @@ Rows today: `Frederick Jaya | frederick.jaya@sydney.edu.au | creator` and
 | `version` | F | RSEc and RSEc-Atlas: git commit. CVMFS: repository revision (`getfattr -n user.revision`, e.g. `14438`). EESSI: the file's `timestamp` field. |
 | `hash` | F | `sha256:<hex>` of what was read. EESSI: the downloaded bytes. Containers: the committed listing `data/sources/galaxy-containers.tsv`. Reference data: the `sha256sum`-format manifest of all files read, sorted by path. RSEc content: the output of `git ls-tree -r HEAD data imports`, which lists every blob id. RSEc-Atlas: the script file. |
 | `bytes` | F | Size of the same bytes that `hash` covers. |
-| `license_name` | F (`licenses[].name`) | SPDX id (`CC-BY-4.0`, `MIT`); NULL until found (TODO, section 14). |
+| `license_name` | F (`licenses[].name`) | SPDX id (`CC-BY-4.0`, `MIT`); NULL when the upstream states none (Galaxy containers, Galaxy reference data, EESSI). |
 | `license_path` | F (`licenses[].path`) | Licence URL; NULL when unknown. |
 | `read_at` | ours | When the build finished reading it. |
 | `attribution` | ours | Credit line to show with derived content, e.g. "Research Software Ecosystem content, CC BY 4.0, https://github.com/research-software-ecosystem/content". |
@@ -580,23 +585,22 @@ Every tab-separated field of every row, so nothing is lost.
 
 ## 7. Row counts and size
 
-RSEc rows are from a real read of content `2c9eed5`. The rest is from a full-scale
-fill in scratch: real container, EESSI and reference-data rows; real tool ids and member
-files from the vendored merge; synthetic tool text sized from 403 sampled bio.tools
-records; random vectors.
+Counts are from the real build of 2026-12-18 (RSEc content `2c9eed5`), without
+embeddings; `tool_embedding` is empty until phase 5 and then has one row per tool.
 
 | Table | Rows |
 |---|---|
-| `tool`, `tool_embedding` | 48,549 |
+| `tool` | 48,549 (`tool_embedding`: 0 now, 48,549 after phase 5) |
 | `rsec_record` | 63,095 (872 bare BioContainers files, one of them `.json`; 129 untyped bio.tools `.json`) |
 | `tool_edam` | 195,517 (95 from Debian only) |
-| `container` | 129,665 |
+| `container` | 129,881 |
 | `eessi_module` / `eessi_arch` / `eessi_arch_map` / `eessi_extension` | 3,453 / 54,629 / 54 / 18,160 |
 | `refdata_file` / `refdata_table` / `refdata_row` / `refdata_field` | 129 / 103 / 20,714 / 107,982 |
 | `contributor` | 2 |
 
-Size: about 137 MB raw, about 62 MB gzipped. Vectors are 50 MB of it and barely
-compress. Largest others: `container` 17 MB plus 7 MB index, `tool` 14 MB, `tool_edam`
+Size, measured: 92.4 MB raw, 23.2 MB gzipped, without vectors. Estimate for phase 5, from
+a scratch fill with random vectors: about 137 MB raw, about 62 MB gzipped with them.
+Vectors are 50 MB of that and barely compress. Largest others: `container` 17 MB plus 7 MB index, `tool` 14 MB, `tool_edam`
 12 MB, FTS 8 MB.
 
 ## 8. Example queries
@@ -869,6 +873,9 @@ table.
 
 ## 14. Open questions and TODO
 
-1. **TODO: source licences.** Find the licences of the Galaxy container listing, the
-   Galaxy reference data and the EESSI metadata, and fill `source.license_name` and
-   `license_path`. The database itself is CC BY 4.0.
+1. **TODO: ask for explicit licences.** None of the Galaxy container listing, the Galaxy
+   reference data or the EESSI metadata states a licence, so `source.license_name` and
+   `license_path` are NULL and `data/sources/NOTICE.md` says so. Ask the Galaxy Project
+   and EESSI to state one. EESSI `description` text derives from EasyBuild easyconfigs
+   (GPL-2.0). The database itself is CC BY 4.0, which covers this project's compilation
+   only.

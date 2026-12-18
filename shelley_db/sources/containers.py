@@ -136,7 +136,9 @@ def read(root: Path = DEFAULT_ROOT) -> ContainersSnapshot:
         license_name=None,
         license_path=None,
         read_at=utc_now(),
-        attribution=None,
+        attribution=(
+            "Galaxy Project BioContainers Singularity images (singularity.galaxyproject.org), via CVMFS; no licence stated"
+        ),
         record_count=len(containers),
         record_unit="entries",
     )

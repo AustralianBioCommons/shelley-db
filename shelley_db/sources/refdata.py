@@ -203,7 +203,9 @@ def read(root: Path = Path("/cvmfs/data.galaxyproject.org")) -> RefdataSnapshot:
         license_name=None,
         license_path=None,
         read_at=utc_now(),
-        attribution=None,
+        attribution=(
+            "Galaxy Project reference data (data.galaxyproject.org), via CVMFS; no licence stated"
+        ),
         record_count=len(rows),
         record_unit="data rows",
     )

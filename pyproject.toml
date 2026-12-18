@@ -44,9 +44,7 @@ dev = [
 ]
 
 [project.scripts]
-shelley-db-build-rsec = "shelley_db.scripts.build_rsec_meta:main"
-shelley-db-build-galaxy = "shelley_db.scripts.build_galaxy_cache:main"
-shelley-db-build-index = "shelley_db.scripts.build_search_index:main"
+shelley-db = "shelley_db.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/AustralianBioCommons/shelley-db"

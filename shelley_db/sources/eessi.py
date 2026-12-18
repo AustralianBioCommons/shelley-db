@@ -201,7 +201,9 @@ def read(url: str = URL, *, data: bytes | None = None) -> EessiSnapshot:
         license_name=None,
         license_path=None,
         read_at=base.utc_now(),
-        attribution=None,
+        attribution=(
+            "EESSI software metadata (eessi.io); descriptions derived from EasyBuild easyconfigs, GPL-2.0; no licence stated"
+        ),
         record_count=len(modules),
         record_unit="module versions",
     )
